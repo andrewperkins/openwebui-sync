@@ -1,0 +1,18 @@
+{
+	"name": "openwebui-sync",
+	"version": "0.1.0",
+	"description": "Sync your Obsidian vault to an OpenWebUI knowledge base",
+	"main": "main.js",
+	"scripts": {
+		"dev": "node esbuild.config.mjs --watch",
+		"build": "node esbuild.config.mjs"
+	},
+	"keywords": ["obsidian", "plugin", "openwebui", "sync"],
+	"license": "MIT",
+	"devDependencies": {
+		"@types/node": "^20.0.0",
+		"esbuild": "^0.20.0",
+		"obsidian": "latest",
+		"typescript": "^5.0.0"
+	}
+}
