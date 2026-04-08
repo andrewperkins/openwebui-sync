@@ -26,6 +26,16 @@ interface OpenWebUIFile {
 	id: string;
 }
 
+interface KnowledgeFile {
+	id: string;
+	filename?: string;
+	meta?: { name?: string };
+}
+
+interface KnowledgeResponse {
+	files?: KnowledgeFile[];
+}
+
 interface SyncResult {
 	file: TFile;
 	ok: boolean;
@@ -97,6 +107,20 @@ class OpenWebUIClient {
 
 	async resetKnowledge(knowledgeId: string): Promise<void> {
 		await this.request("POST", `/api/v1/knowledge/${knowledgeId}/reset`);
+	}
+
+	async getKnowledge(knowledgeId: string): Promise<KnowledgeResponse> {
+		return this.request<KnowledgeResponse>("GET", `/api/v1/knowledge/${knowledgeId}`);
+	}
+
+	async removeFileFromKnowledge(knowledgeId: string, fileId: string): Promise<void> {
+		await this.request("POST", `/api/v1/knowledge/${knowledgeId}/file/remove`, {
+			file_id: fileId,
+		});
+	}
+
+	async deleteFile(fileId: string): Promise<void> {
+		await this.request("DELETE", `/api/v1/files/${fileId}`);
 	}
 
 	async syncFile(content: string, filename: string, knowledgeId: string): Promise<void> {
@@ -381,6 +405,53 @@ export default class OpenWebUISyncPlugin extends Plugin {
 				}
 			})
 		);
+
+		this.registerEvent(
+			this.app.vault.on("delete", (file) => {
+				if (
+					this.settings.syncOnSave &&
+					file instanceof TFile &&
+					file.extension === "md"
+				) {
+					this.handleFileDeleted(pathToFilename(file.path), file.path);
+				}
+			})
+		);
+	}
+
+	async handleFileDeleted(filename: string, displayPath: string): Promise<void> {
+		if (!this.settings.apiKey || !this.settings.knowledgeId) return;
+
+		try {
+			const client = this.client();
+			const kb = await client.getKnowledge(this.settings.knowledgeId);
+			const matches = (kb.files || []).filter(
+				(f) => (f.meta?.name ?? f.filename) === filename
+			);
+
+			if (matches.length === 0) return;
+
+			for (const m of matches) {
+				try {
+					await client.removeFileFromKnowledge(this.settings.knowledgeId, m.id);
+				} catch (err) {
+					// Continue to attempt file deletion even if removal from KB fails
+					console.warn(`[OpenWebUI Sync] removeFileFromKnowledge failed:`, err);
+				}
+				try {
+					await client.deleteFile(m.id);
+				} catch (err) {
+					console.warn(`[OpenWebUI Sync] deleteFile failed:`, err);
+				}
+			}
+
+			new Notice(
+				`[OpenWebUI Sync] Removed ${displayPath} from knowledge base (${matches.length})`
+			);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			new Notice(`[OpenWebUI Sync] Error removing ${displayPath}: ${msg}`);
+		}
 	}
 
 	async syncFile(file: TFile): Promise<void> {
@@ -395,7 +466,7 @@ export default class OpenWebUISyncPlugin extends Plugin {
 
 		try {
 			const content = await this.app.vault.read(file);
-			await this.client().syncFile(content, file.name, this.settings.knowledgeId);
+			await this.client().syncFile(content, pathToFilename(file.path), this.settings.knowledgeId);
 			new Notice(`[OpenWebUI Sync] Synced: ${file.path}`);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -416,7 +487,7 @@ export default class OpenWebUISyncPlugin extends Plugin {
 		for (const file of files) {
 			try {
 				const content = await this.app.vault.read(file);
-				await this.client().syncFile(content, file.name, this.settings.knowledgeId);
+				await this.client().syncFile(content, pathToFilename(file.path), this.settings.knowledgeId);
 				this.syncModal.addResult({ file, ok: true });
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
@@ -459,4 +530,8 @@ export default class OpenWebUISyncPlugin extends Plugin {
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pathToFilename(path: string): string {
+	return path.replace(/\//g, "_");
 }
